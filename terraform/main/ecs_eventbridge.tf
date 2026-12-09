@@ -90,6 +90,9 @@ resource "aws_sqs_queue" "eventbridge_rule_dlq" {
   count = local.ecs_eventbridge_enabled ? 1 : 0
 
   name = "${var.APP_IDENT}-eventbridge-rule-dlq"
+
+  # Encrypted at rest with an SQS-owned key (AES-256). Stated so it cannot drift off.
+  sqs_managed_sse_enabled = true
 }
 
 resource "aws_iam_role" "execution_role" {
