@@ -2,6 +2,14 @@ resource "aws_ecr_repository" "ecr_repository" {
   name = "${var.APP_IDENT}_repository"
   image_tag_mutability = "MUTABLE"
   force_delete = true
+
+  # Images are encrypted at rest (AES-256) and scanned for known vulnerabilities on push.
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+  image_scanning_configuration {
+    scan_on_push = true
+  }
 }
 
 resource "aws_ecr_lifecycle_policy" "lifecycle_policy" {

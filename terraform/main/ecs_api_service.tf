@@ -322,7 +322,9 @@ resource "aws_lb_listener" "https_listener" {
   load_balancer_arn  = aws_lb.ecs_alb[0].arn
   port               = 443
   protocol           = "HTTPS"
-  ssl_policy         = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  # TLS 1.3 and 1.2 with forward-secret AEAD ciphers only, plus hybrid post-quantum
+  # (ML-KEM) key exchange for clients that offer it. AWS's recommended policy.
+  ssl_policy         = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
   certificate_arn    = aws_acm_certificate.cert[0].arn
 
   default_action {
