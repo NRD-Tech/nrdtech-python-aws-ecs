@@ -36,8 +36,10 @@ locals {
     for az in distinct(values(local.api_subnet_az)) :
     az => sort([for id, subnet_az in local.api_subnet_az : id if subnet_az == az])[0]
   }
+  # min(): the map is empty when no API trigger is active, and slice() fails past the end.
   api_two_az_subnets = [
-    for az in slice(sort(keys(local.api_subnet_by_az)), 0, 2) : local.api_subnet_by_az[az]
+    for az in slice(sort(keys(local.api_subnet_by_az)), 0, min(2, length(local.api_subnet_by_az))) :
+    local.api_subnet_by_az[az]
   ]
 
   alb_subnet_ids = local.api_trim_alb_azs ? local.api_two_az_subnets : local.api_subnets
@@ -184,6 +186,7 @@ resource "aws_lb" "ecs_alb" {
 
   enable_deletion_protection = false
   enable_http2               = true
+  drop_invalid_header_fields = true
   idle_timeout               = 60
 }
 
@@ -212,6 +215,8 @@ resource "aws_lb_target_group" "ecs_target_group" {
 
 resource "aws_ecs_service" "ecs_service" {
   count = local.ecs_api_service_enabled ? 1 : 0
+
+  depends_on = [aws_ecs_cluster_capacity_providers.fargate]
 
   name            = "${var.APP_IDENT}-service"
   cluster         = aws_ecs_cluster.ecs.arn
@@ -293,9 +298,20 @@ resource "aws_lb_listener" "http_listener" {
   port              = 80
   protocol          = "HTTP"
 
+  # With a certificate, plain HTTP only redirects. Without API_DOMAIN there is no HTTPS
+  # listener, so HTTP has to serve the app: use that for testing only.
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.ecs_target_group[0].arn
+    type             = var.API_DOMAIN != "" ? "redirect" : "forward"
+    target_group_arn = var.API_DOMAIN != "" ? null : aws_lb_target_group.ecs_target_group[0].arn
+
+    dynamic "redirect" {
+      for_each = var.API_DOMAIN != "" ? [1] : []
+      content {
+        port        = "443"
+        protocol    = "HTTPS"
+        status_code = "HTTP_301"
+      }
+    }
   }
 }
 

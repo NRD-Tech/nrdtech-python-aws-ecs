@@ -139,12 +139,24 @@ variable "TASK_EXTRA_EGRESS_RULES" {
 }
 
 ##################################################
-# Code Artifact
+# Task permissions
 ##################################################
-variable "CODEARTIFACT_TOKEN" {
-  description = "CodeArtifact token for authentication"
-  type        = string
-  default = ""
+variable "TASK_S3_BUCKETS" {
+  description = "Names of S3 buckets the task may list, read, write and delete objects in. Empty = no S3 access."
+  type        = list(string)
+  default     = []
+}
+
+variable "TASK_SECRET_ARNS" {
+  description = "Extra Secrets Manager ARNs the task may read, besides secrets named APP_IDENT/*. ARNs end in a random suffix, so finish them with -??????."
+  type        = list(string)
+  default     = []
+}
+
+variable "LOG_RETENTION_DAYS" {
+  description = "Days to keep CloudWatch logs. Must be a value CloudWatch accepts (30, 60, 90, 180, 365, ...)."
+  type        = number
+  default     = 90
 }
 
 variable "ALERT_EMAIL" {

@@ -38,6 +38,8 @@ resource "aws_vpc_security_group_egress_rule" "ecs_bg_egress" {
 resource "aws_ecs_service" "ecs_bg_service" {
   count = local.ecs_background_service_enabled ? 1 : 0
 
+  depends_on = [aws_ecs_cluster_capacity_providers.fargate]
+
   name            = "${var.APP_IDENT}-service"
   cluster         = aws_ecs_cluster.ecs.arn
   task_definition = aws_ecs_task_definition.task_definition.arn

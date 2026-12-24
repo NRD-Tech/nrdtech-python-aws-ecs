@@ -19,6 +19,42 @@ _SPEC.loader.exec_module(setup_project)
 import setup_lib.constants as _setup_constants
 
 
+@pytest.fixture(autouse=True)
+def _keep_generated_tests_out_of_the_repo(tmp_path, monkeypatch):
+    """Setup writes the app's starter test; send it to a scratch directory."""
+    tests_dir = tmp_path / "generated_tests"
+    tests_dir.mkdir()
+    monkeypatch.setattr(_setup_constants, "MAIN_TEST_PATH", str(tests_dir / "main_test.py"))
+
+
+# ---------------------------------------------------------------------------
+# Dockerfile
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("app_type", ["api", "internal_api", "background_service", "scheduled"])
+def test_generated_dockerfile_stays_non_root(app_type, tmp_path, monkeypatch):
+    from setup_lib.apply_templates import apply_dockerfile
+
+    with open(os.path.join(_PROJECT_ROOT, "Dockerfile"), encoding="utf-8") as f:
+        original = f.read()
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(original)
+    monkeypatch.setattr(_setup_constants, "DOCKERFILE_PATH", str(dockerfile))
+
+    apply_dockerfile(app_type)
+
+    instructions = [ln for ln in dockerfile.read_text().splitlines() if ln and not ln.startswith("#")]
+    assert "USER app" in instructions
+    assert sum(ln.startswith("CMD ") for ln in instructions) == 1
+    assert instructions.index("USER app") < len(instructions) - 1
+
+
+def test_dockerfile_builds_the_venv_where_it_runs():
+    """Console scripts such as uvicorn hard-code the venv path, so it must not move between stages."""
+    with open(os.path.join(_PROJECT_ROOT, "Dockerfile"), encoding="utf-8") as f:
+        text = f.read()
+    assert "COPY --from=builder /app/.venv /app/.venv" in text
+
+
 # ---------------------------------------------------------------------------
 # _parse_export_file
 # ---------------------------------------------------------------------------
@@ -359,3 +395,17 @@ def test_non_interactive_scheduled_type(tmp_path, monkeypatch):
 
     main_py = (app_dir / "main.py").read_text()
     assert "Hello World" in main_py
+
+
+# ---------------------------------------------------------------------------
+# Trigger names must be ones Terraform acts on
+# ---------------------------------------------------------------------------
+def test_trigger_types_exist_in_terraform():
+    tf_dir = os.path.join(_PROJECT_ROOT, "terraform", "main")
+    text = ""
+    for name in os.listdir(tf_dir):
+        if name.endswith(".tf") and name != "variables.tf":
+            with open(os.path.join(tf_dir, name), encoding="utf-8") as f:
+                text += f.read()
+    for app_type, trigger in setup_project.TRIGGER_TYPE_MAP.items():
+        assert f'"{trigger}"' in text, f"{app_type} -> {trigger} matches nothing in Terraform"

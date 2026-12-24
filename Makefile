@@ -12,4 +12,4 @@ test:
 	poetry run pytest tests/unit --cov=app --cov-fail-under=60
 
 run:
-	PYTHONPATH=app poetry run python app/main.py
+	poetry run python -m app.main

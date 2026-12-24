@@ -26,6 +26,9 @@ WORKFLOW_ENABLED = os.path.join(GITHUB_WORKFLOWS, "github_flow.yml")
 MAIN_PY_PATH = os.path.join(SCRIPT_DIR, "app", "main.py")
 
 
+MAIN_TEST_PATH = os.path.join(SCRIPT_DIR, "tests", "unit", "app", "main_test.py")
+
+
 DOCKERFILE_PATH = os.path.join(SCRIPT_DIR, "Dockerfile")
 
 

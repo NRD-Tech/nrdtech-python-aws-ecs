@@ -89,10 +89,32 @@ resource "aws_cloudwatch_event_target" "ecs_target" {
 resource "aws_sqs_queue" "eventbridge_rule_dlq" {
   count = local.ecs_eventbridge_enabled ? 1 : 0
 
-  name = "${var.APP_IDENT}-eventbridge-rule-dlq"
+  name                      = "${var.APP_IDENT}-eventbridge-rule-dlq"
+  message_retention_seconds = 1209600 # 14 days, the maximum
 
   # Encrypted at rest with an SQS-owned key (AES-256). Stated so it cannot drift off.
   sqs_managed_sse_enabled = true
+}
+
+# Without this, EventBridge is not allowed to write to the queue and failed launches are lost.
+resource "aws_sqs_queue_policy" "eventbridge_rule_dlq" {
+  count = local.ecs_eventbridge_enabled ? 1 : 0
+
+  queue_url = aws_sqs_queue.eventbridge_rule_dlq[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "events.amazonaws.com" }
+        Action    = "sqs:SendMessage"
+        Resource  = aws_sqs_queue.eventbridge_rule_dlq[0].arn
+        Condition = {
+          ArnEquals = { "aws:SourceArn" = aws_cloudwatch_event_rule.ecs_rule[0].arn }
+        }
+      }
+    ]
+  })
 }
 
 resource "aws_iam_role" "execution_role" {
@@ -114,25 +136,39 @@ resource "aws_iam_role" "execution_role" {
   })
 }
 
+# Lets EventBridge start this one task, on this one cluster, with this task's two roles.
 resource "aws_iam_policy" "execution_role_policy" {
   count = local.ecs_eventbridge_enabled ? 1 : 0
 
-  name        = "${var.APP_IDENT}-role-policy"
+  name = "${var.APP_IDENT}-role-policy"
 
   policy = jsonencode({
-    Version   = "2012-10-17",
+    Version = "2012-10-17"
     Statement = [
       {
-        "Effect": "Allow",
-        "Action": [
-          "ecs:RunTask",
-          "ecs:StopTask",
-          "iam:PassRole",
-          "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents"
-        ],
-        "Resource": "*"
+        Effect   = "Allow"
+        Action   = ["ecs:RunTask"]
+        Resource = "${aws_ecs_task_definition.task_definition.arn_without_revision}:*"
+        Condition = {
+          ArnEquals = { "ecs:cluster" = aws_ecs_cluster.ecs.arn }
+        }
+      },
+      {
+        # Needed because the target propagates tags onto the task it starts.
+        Effect   = "Allow"
+        Action   = ["ecs:TagResource"]
+        Resource = "*"
+        Condition = {
+          StringEquals = { "ecs:CreateAction" = "RunTask" }
+        }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["iam:PassRole"]
+        Resource = [aws_iam_role.ecs_task_execution_role.arn, aws_iam_role.ecs_task_role.arn]
+        Condition = {
+          StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" }
+        }
       }
     ]
   })

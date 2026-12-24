@@ -5,7 +5,7 @@ import os
 import sys
 
 from setup_lib import constants
-from setup_lib.apply_templates import apply_dockerfile, apply_main_py
+from setup_lib.apply_templates import apply_dockerfile, apply_main_py, apply_main_test
 from setup_lib.aws_creds import (
     ensure_aws_credentials,
     prompt_for_aws_credentials,
@@ -138,6 +138,7 @@ def main():
     write_config_staging(args)
     write_config_prod(args)
     apply_main_py(args.app_type)
+    apply_main_test(args.app_type)
     apply_dockerfile(args.app_type)
 
     if not args.non_interactive and not args.enable_github_workflow and not os.path.isfile(constants.WORKFLOW_ENABLED):
