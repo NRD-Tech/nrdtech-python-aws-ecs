@@ -1,6 +1,6 @@
 # Python AWS ECS App
 
-Template for a **Python 3.14** app running on **AWS ECS (Fargate)**. The app is packaged as a Docker image (ECR) and can run in one of these modes, selected by `trigger_type`:
+Template for a **Python 3.15** app running on **AWS ECS (Fargate)**. The app is packaged as a Docker image (ECR) and can run in one of these modes, selected by `trigger_type`:
 
 - **ecs_eventbridge** – Scheduled task: EventBridge cron runs the ECS task (with optional SQS DLQ).
 - **ecs_api_service** (legacy alias `ecs_service`) – Always-on service: ECS Service behind a public Application Load Balancer (optional HTTPS + Route53 when `API_DOMAIN` / `API_ROOT_DOMAIN` are set).
@@ -9,7 +9,7 @@ Template for a **Python 3.14** app running on **AWS ECS (Fargate)**. The app is 
 
 ## Technology stack
 
-- Python 3.14, Poetry
+- Python 3.15, Poetry
 - Docker
 - Terraform (bootstrap + main; state in S3)
 - GitHub Actions (test, deploy staging/prod, destroy via tags)
@@ -18,18 +18,19 @@ Template for a **Python 3.14** app running on **AWS ECS (Fargate)**. The app is 
 
 ### Prerequisites
 
-- Python 3.14 and Poetry
+- Python 3.15 and Poetry
 
 ```bash
 # macOS
-brew install python@3.14 poetry
+brew install python@3.15 pipx
+pipx install poetry==2.5.3
 poetry config virtualenvs.in-project true
 ```
 
 ### One-time setup
 
 ```bash
-poetry env use python3.14
+poetry env use python3.15
 poetry install
 ```
 
@@ -44,10 +45,10 @@ PYTHONPATH=app
 Default (basic task):
 
 ```bash
-poetry run python app/main.py
+poetry run python -m app.main
 ```
 
-If using the FastAPI option (uncomment in `app/main.py` and Dockerfile):
+If you chose an API app type in `setup.py`:
 
 ```bash
 poetry run uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
@@ -95,12 +96,23 @@ Trigger type is controlled only by `trigger_type`; no need to comment or uncomme
 
 ### Deploy via GitHub Actions
 
-- **Staging:** Push to `main` → workflow runs tests then deploys staging.
-- **Production:** Push a tag `v*` (e.g. `git tag v1.0.0 && git push origin v1.0.0`) → deploys production.
-- **Destroy staging:** Push tag `destroy-staging-*` (e.g. `destroy-staging-1`).
-- **Destroy production:** Push tag `destroy-prod-*` (e.g. `destroy-prod-1`).
+`setup.py --enable-github-workflow` turns the workflow on (or rename `.github/workflows/github_flow.yml.disabled` to `github_flow.yml`). It reads the role and region from `config.global`.
 
-In **`.github/workflows/github_flow.yml`** the workflow loads `role-to-assume` and `aws-region` from `config.global` (via the "Load configuration" step). Ensure those are set in `config.global`; no hardcoded role in the workflow file.
+| Event | What runs |
+|-------|-----------|
+| Pull request to `main` | Tests, Terraform scan, and a staging plan posted as a PR comment |
+| Push to `main` | Tests, Terraform scan, and a staging plan |
+| Publish a GitHub release (`./create-release.sh`) | Tests and a production plan |
+| Actions → Run workflow | Deploys or destroys the environment you pick |
+| Push a tag `destroy-staging-*` / `destroy-prod-*` | Destroys that environment |
+| Every Monday | Drift check on staging and production |
+
+`GITHUB_APPROVAL_MODE` in `config.global` decides how plans get applied:
+
+- `dispatch` (default): a push or release only plans. To apply, use **Actions → Run workflow**. Production only runs from `main` or a `v*` tag.
+- `environment`: a push or release also applies, after approval on the `staging` / `production` GitHub Environment. **Add required reviewers to both environments first.** Without them GitHub does not pause, and the apply runs straight away.
+
+Destroy tags also go through those environments, so without required reviewers anyone who can push a tag can destroy production.
 
 ---
 
@@ -130,11 +142,12 @@ docker inspect <account>.dkr.ecr.<region>.amazonaws.com/<app_ident>_repository:l
 | Action                | Command |
 |-----------------------|--------|
 | Install dependencies  | `poetry install` |
-| Run script            | `poetry run python app/main.py` |
+| Run script            | `poetry run python -m app.main` |
 | Run tests             | `poetry run pytest tests/unit` |
 | Add dependency        | `poetry add <package>` |
 | Add dev dependency    | `poetry add --group dev <package>` |
-| Export requirements   | `poetry export -f requirements.txt --output requirements.txt` |
+| Update dependencies   | `poetry update` |
+| Check for updates     | `poetry show --outdated --top-level` |
 
 ---
 
@@ -155,14 +168,30 @@ export CODEARTIFACT_TOKEN=$(aws codeartifact get-authorization-token --domain <d
 poetry config http-basic.<domain> aws $CODEARTIFACT_TOKEN
 ```
 
-Uncomment the CodeArtifact block in `config.global` and the Dockerfile if the image build needs private packages.
+### Private packages in the image build
+
+In `config.global`, export `CODEARTIFACT_TOKEN` (the `get-authorization-token` command above prints it). In the `Dockerfile`, swap the `poetry install` step for the commented version below it. The token reaches the build as a BuildKit secret and is not stored in the image.
 
 ### Architecture
 
 See **`architecture.md`** in the repo root for diagrams and a short architecture description.
 
+## Security defaults
+
+- **Network:** tasks accept traffic only from the load balancer. They can reach port 443 anywhere and everything inside the VPC. Open other ports with `TASK_EXTRA_EGRESS_RULES`.
+- **Public API:** `ecs_api_service` is open to the internet and the starter routes have no authentication. Limit callers with `API_ALLOWED_CIDRS`, or add authentication in the app. Set `API_DOMAIN` too: with it, HTTP redirects to HTTPS; without it, the API is plain HTTP.
+- **AWS access:** the task can read secrets named `${APP_IDENT}/*` and has no S3 access. Grant more by name with `TASK_SECRET_ARNS` and `TASK_S3_BUCKETS`.
+- **Container user:** the app runs as the non-root user `app`.
+- **Images:** base images are pinned to a version, and the Docker build token for private packages is passed as a BuildKit secret, so it never lands in an image layer or a Terraform plan.
+- **Logs:** CloudWatch logs are kept for `LOG_RETENTION_DAYS` (default 90).
+- **Providers:** `terraform/main/.terraform.lock.hcl` is committed so every machine uses the same provider builds. After changing a version constraint, refresh it with:
+
+  ```bash
+  cd terraform/main && terraform init -backend=false -upgrade && terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64 -platform=windows_amd64
+  ```
+
 ## Encryption defaults
 
 - **Load balancer:** `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`: TLS 1.3 and 1.2 with forward-secret ciphers only, plus hybrid post-quantum (ML-KEM) key exchange for clients that offer it.
-- **Outbound calls:** the `python:3.14-slim` image ships OpenSSL 3.5, which offers post-quantum key exchange by default. Nothing to configure.
+- **Outbound calls:** the `python:3.15-slim` image ships OpenSSL 3.5, which offers post-quantum key exchange by default. Nothing to configure.
 - **At rest:** the ECR repository and the SQS queue are encrypted with AES-256, set explicitly in Terraform. Images are scanned on push.

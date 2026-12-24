@@ -124,11 +124,18 @@ export trigger_type={trigger_type}
 
 # Optional: set VPC_NAME to a tag:Name value to use a custom VPC; leave unset for default VPC
 {vpc_line}
+# Task egress defaults to TCP 443 anywhere plus everything inside the VPC. Add other ports here.
+# export TASK_EXTRA_EGRESS_RULES='[{{description="External Postgres",from_port=5432,to_port=5432,protocol="tcp",cidr_blocks=["203.0.113.10/32"]}}]'
+
+# The task can read secrets named ${{APP_IDENT}}/* and has no S3 access until you name buckets.
+# export TASK_S3_BUCKETS='["my-bucket"]'
+# export TASK_SECRET_ARNS='["arn:aws:secretsmanager:us-west-2:123456789012:secret:shared/db-??????"]'
+
 #########################################################
 # Create code hash
 #########################################################
 export CODE_HASH_FILE=code_hash.txt
-docker run --rm -v $(pwd):/workdir -w /workdir alpine sh -c \\
+docker run --rm -v $(pwd):/workdir -w /workdir alpine:3.25 sh -c \\
   "apk add --no-cache findutils coreutils && \\
    find . -type f -path './.git*' -prune -o -path './.github*' -prune -o \\( -name '*.py' -o -name '*.sh' -o -name 'Dockerfile' -o -name 'pyproject.toml' -o -name 'poetry.lock' -o -name 'config.*' \\) \\
    -exec md5sum {{}} + | sort | md5sum | cut -d ' ' -f1 > terraform/main/${{CODE_HASH_FILE}}"
